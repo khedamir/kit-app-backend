@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import uuid4
 from ..extensions import db
 
 class User(db.Model):
@@ -13,6 +14,10 @@ class User(db.Model):
     role = db.Column(db.String(50), nullable=False, index=True)
 
     is_active = db.Column(db.Boolean, default=True, nullable=False)
+    # Rotated on deletion/restoration; old access AND refresh tokens stay revoked.
+    token_version = db.Column(db.String(36), default=lambda: str(uuid4()), nullable=False)
+    deleted_at = db.Column(db.DateTime, nullable=True)
+    deletion_expires_at = db.Column(db.DateTime, nullable=True, index=True)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

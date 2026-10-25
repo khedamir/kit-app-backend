@@ -13,3 +13,4 @@ from .points import PointCategory, PointTransaction
 from .journal_points import JournalProcessedMark
 from .shop import ShopItem, ShopPurchaseRequest
 from .notification import Notification
+from .college_service import ServiceCategory, CollegeService, ServiceRequest

@@ -484,7 +484,9 @@ def admin_get_purchase_requests():
         return error
 
     status = (request.args.get("status") or "").strip()
-    query = db.select(ShopPurchaseRequest).order_by(ShopPurchaseRequest.created_at.desc())
+    query = (db.select(ShopPurchaseRequest).join(StudentProfile, StudentProfile.id == ShopPurchaseRequest.student_id)
+             .join(User, User.id == StudentProfile.user_id).where(User.is_active.is_(True))
+             .order_by(ShopPurchaseRequest.created_at.desc()))
     if status:
         query = query.where(ShopPurchaseRequest.status == status)
     requests = db.session.execute(query).scalars().all()
@@ -501,6 +503,8 @@ def admin_approve_purchase_request(request_id: int):
     pr = db.session.get(ShopPurchaseRequest, request_id)
     if not pr:
         return {"message": "purchase request not found"}, 404
+    if not pr.student or not pr.student.user.is_active:
+        return {"message": "Аккаунт студента удалён; рассмотрение заявки приостановлено"}, 409
     if pr.status != "pending":
         return {"message": "purchase request is already processed"}, 400
 
@@ -546,6 +550,8 @@ def admin_reject_purchase_request(request_id: int):
     pr = db.session.get(ShopPurchaseRequest, request_id)
     if not pr:
         return {"message": "purchase request not found"}, 404
+    if not pr.student or not pr.student.user.is_active:
+        return {"message": "Аккаунт студента удалён; рассмотрение заявки приостановлено"}, 409
     if pr.status != "pending":
         return {"message": "purchase request is already processed"}, 400
 
@@ -566,6 +572,8 @@ def admin_complete_purchase_request(request_id: int):
     pr = db.session.get(ShopPurchaseRequest, request_id)
     if not pr:
         return {"message": "purchase request not found"}, 404
+    if not pr.student or not pr.student.user.is_active:
+        return {"message": "Аккаунт студента удалён; рассмотрение заявки приостановлено"}, 409
     if pr.status != "approved":
         return {"message": "only approved requests can be completed"}, 400
 

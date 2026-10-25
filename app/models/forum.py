@@ -11,7 +11,7 @@ class ForumTopic(db.Model):
     description = db.Column(db.Text, nullable=True)
     
     # Автор темы (может быть студент или админ)
-    author_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    author_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     
     is_closed = db.Column(db.Boolean, default=False, nullable=False)
     is_pinned = db.Column(db.Boolean, default=False, nullable=False)
@@ -75,7 +75,7 @@ class ForumMessage(db.Model):
     content = db.Column(db.Text, nullable=False)
     
     topic_id = db.Column(db.Integer, db.ForeignKey("forum_topics.id", ondelete="CASCADE"), nullable=False)
-    author_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    author_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     
     # Ответ на сообщение (один уровень вложенности)
     parent_id = db.Column(db.Integer, db.ForeignKey("forum_messages.id", ondelete="SET NULL"), nullable=True)

@@ -32,3 +32,6 @@ api_bp.register_blueprint(shop_bp)
 
 from .notifications import notifications_bp  # noqa: E402
 api_bp.register_blueprint(notifications_bp)
+
+from .college_services import services_bp  # noqa: E402
+api_bp.register_blueprint(services_bp)

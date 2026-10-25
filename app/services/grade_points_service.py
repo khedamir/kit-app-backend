@@ -11,6 +11,7 @@ import requests
 
 from ..extensions import db
 from ..models.student import StudentProfile
+from ..models.user import User
 from ..models.journal_points import JournalProcessedMark
 from ..models.points import PointTransaction
 from . import journal_service
@@ -95,8 +96,8 @@ class GradePointsService:
         # Берём только студентов, у которых есть связь с журналом
         profiles: Iterable[StudentProfile] = (
             self.session.execute(
-                db.select(StudentProfile).where(
-                    StudentProfile.student_workflow_id.isnot(None)
+                db.select(StudentProfile).join(User, User.id == StudentProfile.user_id).where(
+                    StudentProfile.student_workflow_id.isnot(None), User.is_active.is_(True)
                 )
             )
             .scalars()

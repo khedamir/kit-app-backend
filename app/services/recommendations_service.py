@@ -120,6 +120,9 @@ def _get_recommendations_by_interests(
             StudentInterest.student_id,
             func.count(StudentInterest.interest_id).label('common_interests_count')
         )
+        .join(StudentProfile, StudentProfile.id == StudentInterest.student_id)
+        .join(User, User.id == StudentProfile.user_id)
+        .where(User.is_active.is_(True))
         .where(
             and_(
                 StudentInterest.student_id != current_student_id,
@@ -222,6 +225,9 @@ def _get_recommendations_by_roles(
             StudentRole.student_id,
             func.count(StudentRole.role_id).label('roles_count')
         )
+        .join(StudentProfile, StudentProfile.id == StudentRole.student_id)
+        .join(User, User.id == StudentProfile.user_id)
+        .where(User.is_active.is_(True))
         .where(
             and_(
                 StudentRole.student_id != current_student_id,

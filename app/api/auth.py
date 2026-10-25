@@ -15,6 +15,8 @@ from ..services.journal_service import (
     MultipleStudentsFound,
 )
 from ..utils.security import hash_password
+from sqlalchemy.exc import IntegrityError
+from ..services.account_lifecycle import AccountConflict, register_or_restore_student
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -35,21 +37,30 @@ def register():
         "birthday": "YYYY-MM-DD"   # опционально
     }
     """
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return {"message": "Ожидается JSON-объект"}, 400
+    fields = ("email", "password", "last_name", "first_name", "middle_name", "group_code", "birthday")
+    if any(data.get(field) is not None and not isinstance(data[field], str) for field in fields):
+        return {"message": "Поля регистрации должны быть строками"}, 400
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
-
     last_name = (data.get("last_name") or "").strip()
     first_name = (data.get("first_name") or "").strip()
     middle_name = (data.get("middle_name") or "").strip() or None
     group_code = (data.get("group_code") or "").strip()
     birthday = (data.get("birthday") or "").strip() or None
-
-    if not email or not password:
-        return {"message": "email and password are required"}, 400
-
-    if len(password) < 6:
-        return {"message": "password must be at least 6 characters"}, 400
+    if not email or len(email) > 255 or email.count("@") != 1 or any(c.isspace() for c in email):
+        return {"message": "Укажите корректную электронную почту"}, 400
+    if not 6 <= len(password) <= 1024:
+        return {"message": "Пароль должен содержать от 6 до 1024 символов"}, 400
+    if not all((last_name, first_name, group_code)) or any(len(value or "") > 120 for value in (last_name, first_name, middle_name, group_code)):
+        return {"message": "Укажите ФИО и группу (не более 120 символов в каждом поле)"}, 400
+    from datetime import date
+    try:
+        birthday_date = date.fromisoformat(birthday) if birthday else None
+    except ValueError:
+        return {"message": "Некорректная дата рождения"}, 400
 
     # Подтверждение студента в локальной БД сетевого журнала
     try:
@@ -82,62 +93,32 @@ def register():
             "code": "JOURNAL_DB_ERROR",
         }, 500
 
-    # Проверяем, не занят ли email
-    existing = User.query.filter_by(email=email).first()
-    if existing:
-        # Активный пользователь с таким email уже есть
-        if existing.is_active:
-            return {
-                "message": "Пользователь с таким email уже зарегистрирован",
-                "code": "EMAIL_EXISTS",
-            }, 409
-        # Пользователь был «удалён» (is_active = False)
-        return {
-            "message": "Аккаунт с этим email был удалён. Обратитесь к администратору для восстановления.",
-            "code": "ACCOUNT_DELETED",
-        }, 409
-
-    # Создаём пользователя
-    user = User(
-        email=email,
-        password_hash=hash_password(password),
-        role="student",
-    )
-    db.session.add(user)
-    db.session.flush()  # Получаем user.id
-
-    # Создаём профиль студента и сохраняем связь с сетевым журналом
-    from datetime import date
-
-    birthday_date = None
-    if birthday:
-        try:
-            birthday_date = date.fromisoformat(birthday)
-        except ValueError:
-            birthday_date = None
-
-    profile = StudentProfile(
-        user_id=user.id,
-        first_name=first_name or None,
-        last_name=last_name or None,
-        middle_name=middle_name or None,
-        group_name=group_code or None,
-        birthday=birthday_date,
-        student_workflow_id=student_workflow_id,
-    )
-    db.session.add(profile)
-    db.session.commit()
+    try:
+        user, restored = register_or_restore_student(
+            email, password, student_workflow_id,
+            {"first_name": first_name, "last_name": last_name,
+             "middle_name": middle_name, "group_name": group_code,
+             "birthday": birthday_date},
+        )
+        db.session.commit()
+    except AccountConflict as error:
+        db.session.rollback()
+        return {"message": str(error), "code": error.code}, error.status
+    except IntegrityError:
+        db.session.rollback()
+        return {"message": "Эта почта или студент уже зарегистрированы", "code": "REGISTRATION_CONFLICT"}, 409
 
     # Сразу возвращаем токены
     access = create_access_token(identity=str(user.id))
     refresh = create_refresh_token(identity=str(user.id))
 
     return {
-        "message": "registered successfully",
+        "message": "Аккаунт восстановлен" if restored else "Аккаунт создан",
+        "restored": restored,
         "access_token": access,
         "refresh_token": refresh,
         "user": {"id": user.id, "email": user.email, "role": user.role},
-    }, 201
+    }, 200 if restored else 201
 
 
 @auth_bp.post("/auth/login")

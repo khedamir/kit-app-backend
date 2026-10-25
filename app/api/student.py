@@ -9,6 +9,8 @@ from ..models.skills import Skill
 from ..models.interests import Interest
 from ..models.roles import Role
 from ..models.points import PointTransaction
+from sqlalchemy.exc import IntegrityError
+from ..services.account_lifecycle import AccountConflict, deactivate_student, ensure_student_identity, semester_expiry
 from ..services.recommendations_service import get_student_recommendations
 from ..services.journal_service import (
     confirm_student_in_journal,
@@ -34,10 +36,7 @@ def get_me():
 
     profile = user.student_profile
     if not profile:
-        # на всякий случай, если профиль не создан
-        profile = StudentProfile(user_id=user.id)
-        db.session.add(profile)
-        db.session.commit()
+        return {"message": "Профиль студента отсутствует. Обратитесь к администратору."}, 409
 
     return {
         "id": profile.id,
@@ -55,55 +54,31 @@ def get_me():
 @students_bp.delete("/students/me")
 @jwt_required()
 def delete_me():
-    """
-    Мягкое удаление аккаунта студента самим студентом.
-
-    Делает:
-      - помечает пользователя как неактивного (user.is_active = False)
-      - удаляет профиль студента (StudentProfile)
-      - удаляет ответы анкеты (StudentSkill, StudentInterest, StudentRole)
-      - удаляет транзакции баллов (PointTransaction)
-
-    Не трогает:
-      - форумные темы и сообщения (они останутся с автором \"Удаленный аккаунт\").
-    """
-    user_id = int(get_jwt_identity())
-    user = db.session.get(User, user_id)
-
-    if not user:
-        return {"message": "user not found"}, 404
-
-    if user.role != "student":
-        return {"message": "only student can access this endpoint"}, 403
-
-    profile = user.student_profile
-
-    if profile:
-        # Удаляем записи анкеты
-        db.session.query(StudentSkill).filter(
-            StudentSkill.student_id == profile.id
-        ).delete(synchronize_session=False)
-        db.session.query(StudentInterest).filter(
-            StudentInterest.student_id == profile.id
-        ).delete(synchronize_session=False)
-        db.session.query(StudentRole).filter(
-            StudentRole.student_id == profile.id
-        ).delete(synchronize_session=False)
-
-        # Удаляем транзакции баллов
-        db.session.query(PointTransaction).filter(
-            PointTransaction.student_id == profile.id
-        ).delete(synchronize_session=False)
-
-        # Удаляем профиль
-        db.session.delete(profile)
-
-    # Помечаем пользователя как удалённого
-    user.is_active = False
-
+    user = db.session.execute(db.select(User).where(User.id == int(get_jwt_identity())).with_for_update()).scalar_one_or_none()
+    if not user or user.role != "student":
+        return {"message": "Только студент может удалить свой профиль"}, 403
+    deactivate_student(user)
+    expires_at = user.deletion_expires_at.isoformat() + "Z"
     db.session.commit()
+    return {"message": "Аккаунт удалён. Восстановление доступно до конца семестра.", "deletion_expires_at": expires_at}, 200
 
-    return {"message": "account deleted"}, 200
+
+@students_bp.get("/students/me/deletion-policy")
+@jwt_required()
+def deletion_policy():
+    return {"deletion_expires_at": semester_expiry().isoformat() + "Z"}
+
+
+@students_bp.errorhandler(AccountConflict)
+def account_conflict(error):
+    db.session.rollback()
+    return {"message": str(error), "code": error.code}, error.status
+
+
+@students_bp.errorhandler(IntegrityError)
+def student_constraint_conflict(_error):
+    db.session.rollback()
+    return {"message": "Данные студента конфликтуют с существующим аккаунтом", "code": "STUDENT_CONFLICT"}, 409
 
 
 @students_bp.patch("/students/me")
@@ -120,8 +95,7 @@ def patch_me():
 
     profile = user.student_profile
     if not profile:
-        profile = StudentProfile(user_id=user.id)
-        db.session.add(profile)
+        return {"message": "Профиль студента отсутствует. Обратитесь к администратору."}, 409
 
     data = request.get_json(silent=True) or {}
 
@@ -179,6 +153,7 @@ def patch_me():
         profile.middle_name = middle_name or profile.middle_name
         profile.group_name = group_code or profile.group_name
         profile.birthday = birthday_date or profile.birthday
+        ensure_student_identity(profile, student_workflow_id)
         profile.student_workflow_id = student_workflow_id
     else:
         # Если не переданы данные для журнала — не даём менять профиль
@@ -228,8 +203,7 @@ def confirm_me_in_journal():
 
     profile = user.student_profile
     if not profile:
-        profile = StudentProfile(user_id=user.id)
-        db.session.add(profile)
+        return {"message": "Профиль студента отсутствует. Обратитесь к администратору."}, 409
 
     data = request.get_json(silent=True) or {}
 
@@ -268,7 +242,8 @@ def confirm_me_in_journal():
             "code": "JOURNAL_DB_ERROR",
         }, 500
 
-    # Сохраняем связь
+    # Сохраняем только связь с тем же студентом.
+    ensure_student_identity(profile, student_workflow_id)
     profile.student_workflow_id = student_workflow_id
     # Обновляем основные поля профиля (по желанию можно не обновлять)
     profile.first_name = first_name or profile.first_name
@@ -302,9 +277,7 @@ def put_my_skills():
 
     profile = user.student_profile
     if not profile:
-        profile = StudentProfile(user_id=user.id)
-        db.session.add(profile)
-        db.session.commit()
+        return {"message": "Профиль студента отсутствует. Обратитесь к администратору."}, 409
 
     data = request.get_json(silent=True)
     if not isinstance(data, list):
@@ -360,9 +333,7 @@ def put_my_interests():
 
     profile = user.student_profile
     if not profile:
-        profile = StudentProfile(user_id=user.id)
-        db.session.add(profile)
-        db.session.commit()
+        return {"message": "Профиль студента отсутствует. Обратитесь к администратору."}, 409
 
     data = request.get_json(silent=True)
     if not isinstance(data, list):
@@ -405,9 +376,7 @@ def put_my_roles():
 
     profile = user.student_profile
     if not profile:
-        profile = StudentProfile(user_id=user.id)
-        db.session.add(profile)
-        db.session.commit()
+        return {"message": "Профиль студента отсутствует. Обратитесь к администратору."}, 409
 
     data = request.get_json(silent=True)
     if not isinstance(data, list):
@@ -453,9 +422,7 @@ def get_skill_map():
 
     profile = user.student_profile
     if not profile:
-        profile = StudentProfile(user_id=user.id)
-        db.session.add(profile)
-        db.session.commit()
+        return {"message": "Профиль студента отсутствует. Обратитесь к администратору."}, 409
 
     # skills
     sskills = db.session.execute(
@@ -539,9 +506,7 @@ def get_recommendations():
 
     profile = user.student_profile
     if not profile:
-        profile = StudentProfile(user_id=user.id)
-        db.session.add(profile)
-        db.session.commit()
+        return {"message": "Профиль студента отсутствует. Обратитесь к администратору."}, 409
 
     # Получаем параметры пагинации из query string
     interests_page = request.args.get("interests_page", 1, type=int)

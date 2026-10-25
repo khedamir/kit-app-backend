@@ -43,6 +43,14 @@ def create_app():
     app.register_blueprint(api_bp, url_prefix="/api/v1")
 
     # Планировщик фоновых задач (начисление баллов за оценки и финализация месяцев)
-    init_scheduler(app)
+    if os.getenv("SCHEDULER_ENABLED", "true").lower() not in ("false", "0", "no"):
+        init_scheduler(app)
+
+    @app.cli.command("purge-expired-accounts")
+    def purge_expired_accounts_command():
+        """Permanently erase student accounts whose retention deadline passed."""
+        import click
+        from .services.account_lifecycle import purge_expired_students
+        click.echo(f"Purged accounts: {purge_expired_students()}")
 
     return app

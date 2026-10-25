@@ -4,18 +4,28 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from ..extensions import db
 from ..models.notification import Notification
 from ..models.user import User
+from ..models.student import StudentProfile
+from ..models.college_service import ServiceRequest
 
 
 notifications_bp = Blueprint("notifications", __name__)
 
 
 def _serialize_notification(item: Notification) -> dict:
+    payload = item.payload or {}
+    subject = None
+    if payload.get("student_id"):
+        subject = db.session.get(StudentProfile, payload["student_id"])
+    elif payload.get("service_request_id"):
+        service_request = db.session.get(ServiceRequest, payload["service_request_id"])
+        subject = service_request.student if service_request else None
+    hidden = subject is not None and not subject.user.is_active
     return {
         "id": item.id,
         "type": item.type,
         "title": item.title,
-        "body": item.body,
-        "payload": item.payload or {},
+        "body": "Удалённый аккаунт" if hidden else item.body,
+        "payload": {} if hidden else payload,
         "is_read": bool(item.is_read),
         "created_at": item.created_at.isoformat() if item.created_at else None,
     }

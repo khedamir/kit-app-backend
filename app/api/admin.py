@@ -15,6 +15,7 @@ from ..models.points import PointCategory, PointTransaction
 from ..models.forum import ForumTopic, ForumMessage
 from ..models.journal_points import JournalProcessedMark
 from ..services.month_rollover_service import sync_profile_to_calendar_month
+from ..services.account_lifecycle import purge_student
 from ..services.notification_service import create_notification
 
 admins_bp = Blueprint("admins", __name__)
@@ -402,57 +403,16 @@ def get_students():
 @admins_bp.delete("/admins/students/<int:user_id>")
 @jwt_required()
 def delete_student(user_id: int):
-    """
-    "Удалить" студента и связанные с ним данные, оставив его активность на форуме.
-
-    Фактически выполняется мягкое удаление:
-      - пользователь помечается как неактивный (is_active = False)
-      - удаляется профиль студента (StudentProfile)
-      - удаляются ответы анкеты (StudentSkill, StudentInterest, StudentRole)
-      - удаляются транзакции баллов (PointTransaction)
-
-    Форумные темы и сообщения остаются, но в API они будут отображаться как
-    созданные пользователем "Удаленный аккаунт".
-    """
     _, error = require_admin()
     if error:
         return error
-
-    user = db.session.get(User, user_id)
+    user = db.session.execute(db.select(User).where(User.id == user_id).with_for_update()).scalar_one_or_none()
     if not user:
-        return {"message": "user not found"}, 404
-
+        return {"message": "Студент не найден"}, 404
     if user.role != "student":
-        return {"message": "only student users can be deleted via this endpoint"}, 400
-
-    profile = user.student_profile
-
-    if profile:
-        # Удаляем связанные записи анкеты
-        db.session.query(StudentSkill).filter(
-            StudentSkill.student_id == profile.id
-        ).delete(synchronize_session=False)
-        db.session.query(StudentInterest).filter(
-            StudentInterest.student_id == profile.id
-        ).delete(synchronize_session=False)
-        db.session.query(StudentRole).filter(
-            StudentRole.student_id == profile.id
-        ).delete(synchronize_session=False)
-
-        # Удаляем транзакции баллов
-        db.session.query(PointTransaction).filter(
-            PointTransaction.student_id == profile.id
-        ).delete(synchronize_session=False)
-
-        # Удаляем профиль студента
-        db.session.delete(profile)
-
-    # Помечаем пользователя как удалённого, чтобы он не мог авторизоваться
-    # и не появлялся в списке студентов, но его ID оставался для форума.
-    user.is_active = False
-
+        return {"message": "Можно удалить только студента"}, 400
+    purge_student(user)
     db.session.commit()
-
     return "", 204
 
 
@@ -468,6 +428,8 @@ def get_student_groups():
 
     groups = (
         db.session.query(StudentProfile.group_name)
+        .join(User, User.id == StudentProfile.user_id)
+        .filter(User.is_active.is_(True))
         .filter(StudentProfile.group_name.isnot(None))
         .filter(StudentProfile.group_name != "")
         .distinct()
@@ -695,7 +657,7 @@ def add_student_points(student_id: int):
 
     # Проверяем студента
     profile = db.session.get(StudentProfile, student_id)
-    if not profile:
+    if not profile or not profile.user.is_active:
         return {"message": "student not found"}, 404
 
     # Актуализируем месяц (переносим прошлый месяц в total_*)
@@ -805,7 +767,7 @@ def get_student_points_history(student_id: int):
         return error
 
     profile = db.session.get(StudentProfile, student_id)
-    if not profile:
+    if not profile or not profile.user.is_active:
         return {"message": "student not found"}, 404
 
     page = request.args.get("page", 1, type=int)
@@ -871,7 +833,7 @@ def get_student_journal_points(student_id: int):
         return error
 
     profile = db.session.get(StudentProfile, student_id)
-    if not profile:
+    if not profile or not profile.user.is_active:
         return {"message": "student not found"}, 404
 
     items = (

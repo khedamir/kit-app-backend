@@ -333,7 +333,7 @@ def create_message(topic_id: int):
 
     if parent_id is not None:
         parent_message = db.session.get(ForumMessage, parent_id)
-        if parent_message and parent_message.author_id != user.id:
+        if parent_message and parent_message.author_id is not None and parent_message.author_id != user.id:
             parent_author = db.session.get(User, parent_message.author_id)
             if parent_author and parent_author.is_active and parent_author.role == "student":
                 create_notification(
