@@ -7,7 +7,8 @@ from .extensions import db, migrate, jwt, cors
 from .scheduler import init_scheduler
 
 def create_app():
-    load_dotenv()
+    # Resolve the project's .env independently of the process working directory.
+    load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
     app = Flask(__name__)
 
@@ -52,5 +53,12 @@ def create_app():
         import click
         from .services.account_lifecycle import purge_expired_students
         click.echo(f"Purged accounts: {purge_expired_students()}")
+
+    @app.cli.command("sync-journal-profiles")
+    def sync_journal_profiles_command():
+        """Refresh personal data of active students from the college journal."""
+        import click
+        from .services.profile_sync import sync_student_profiles
+        click.echo(f"Updated profiles: {sync_student_profiles()}")
 
     return app

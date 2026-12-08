@@ -1,7 +1,6 @@
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import or_, func
-from datetime import date
 
 from ..extensions import db
 from ..models.user import User
@@ -12,7 +11,6 @@ from ..models.skills import Skill, SkillCategory
 from ..models.roles import Role
 from ..models.interests import Interest
 from ..models.points import PointCategory, PointTransaction
-from ..models.forum import ForumTopic, ForumMessage
 from ..models.journal_points import JournalProcessedMark
 from ..services.month_rollover_service import sync_profile_to_calendar_month
 from ..services.account_lifecycle import purge_student

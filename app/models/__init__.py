@@ -1,4 +1,5 @@
 from .user import User
+from .email_verification import EmailVerification, EmailRateLimit
 from .student import StudentProfile
 from .admin import AdminProfile
 

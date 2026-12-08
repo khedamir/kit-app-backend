@@ -14,6 +14,7 @@ class User(db.Model):
     role = db.Column(db.String(50), nullable=False, index=True)
 
     is_active = db.Column(db.Boolean, default=True, nullable=False)
+    email_verified_at = db.Column(db.DateTime, nullable=True)
     # Rotated on deletion/restoration; old access AND refresh tokens stay revoked.
     token_version = db.Column(db.String(36), default=lambda: str(uuid4()), nullable=False)
     deleted_at = db.Column(db.DateTime, nullable=True)

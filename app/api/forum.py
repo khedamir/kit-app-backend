@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from sqlalchemy import func
 
 from ..extensions import db
 from ..models.user import User

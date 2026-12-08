@@ -6,7 +6,7 @@ from sqlalchemy import func, and_
 
 from ..extensions import db
 from ..models.student import StudentProfile
-from ..models.student_questionnaire import StudentInterest, StudentRole, StudentSkill
+from ..models.student_questionnaire import StudentInterest, StudentRole
 from ..models.user import User
 from ..models.interests import Interest
 from ..models.roles import Role

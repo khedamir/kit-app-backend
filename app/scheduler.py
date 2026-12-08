@@ -7,6 +7,8 @@ from .extensions import db
 from .services.grade_points_service import GradePointsService
 from .services.month_rollover_service import rollover_all_active_students
 from .services.account_lifecycle import purge_expired_students
+from .services.profile_sync import sync_student_profiles
+from .services.email_verification import cleanup_email_verifications
 
 
 def _get_journal_base_url() -> str:
@@ -36,6 +38,25 @@ def init_scheduler(app):
     """
     tz = os.getenv("SCHEDULER_TIMEZONE", "Europe/Moscow")
     scheduler = BackgroundScheduler(timezone=tz)
+
+    @scheduler.scheduled_job("interval", hours=1, max_instances=1, coalesce=True)
+    def email_cleanup_job():
+        with app.app_context():
+            try:
+                cleanup_email_verifications()
+            except Exception:
+                db.session.rollback()
+                app.logger.error("Email verification cleanup failed")
+
+    @scheduler.scheduled_job("interval", hours=1, max_instances=1, coalesce=True)
+    def profile_sync_job():
+        with app.app_context():
+            try:
+                changed = sync_student_profiles()
+                app.logger.info("Journal profiles updated: %s", changed)
+            except Exception:
+                db.session.rollback()
+                app.logger.exception("Journal profile synchronization failed")
 
     @scheduler.scheduled_job("cron", minute="*", max_instances=1, coalesce=True)
     def account_cleanup_job():

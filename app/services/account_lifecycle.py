@@ -69,7 +69,7 @@ def restore_student(user, workflow_id, password, now=None):
     return user
 
 
-def register_or_restore_student(email, password, workflow_id, profile_data, now=None):
+def register_or_restore_student(email, password, workflow_id, profile_data, now=None, expected_mode=None):
     """The confirmed journal identity is reserved throughout the retention window."""
     now = now or utc_now()
     owner_ids = db.select(StudentProfile.user_id).where(StudentProfile.student_workflow_id == workflow_id)
@@ -84,10 +84,16 @@ def register_or_restore_student(email, password, workflow_id, profile_data, now=
         else:
             remaining.append(user)
     existing = next((user for user in remaining if user.email == email), None)
+    owner = next((user for user in remaining if user.student_profile and user.student_profile.student_workflow_id == workflow_id), None)
+    actual_mode = "restore" if owner and not owner.is_active else "create"
+    if expected_mode is not None and expected_mode != actual_mode:
+        raise AccountConflict("Состояние аккаунта изменилось. Выберите студента заново.", "REGISTRATION_STATE_CHANGED")
     if existing:
         if existing.is_active:
             raise AccountConflict("Пользователь с такой почтой уже зарегистрирован", "EMAIL_EXISTS")
         restore_student(existing, workflow_id, password, now)
+        for field, value in profile_data.items():
+            setattr(existing.student_profile, field, value)
         return existing, True
     if remaining:
         raise AccountConflict("У этого студента уже есть аккаунт. Для восстановления используйте прежнюю почту и пароль.", "STUDENT_EXISTS")
@@ -96,16 +102,6 @@ def register_or_restore_student(email, password, workflow_id, profile_data, now=
     db.session.flush()
     db.session.add(StudentProfile(user_id=user.id, student_workflow_id=workflow_id, **profile_data))
     return user, False
-
-
-def ensure_student_identity(profile, workflow_id):
-    if profile.student_workflow_id is not None and profile.student_workflow_id != workflow_id:
-        raise AccountConflict("Нельзя привязать профиль к другому студенту", "STUDENT_IDENTITY_IMMUTABLE")
-    other = db.session.execute(db.select(StudentProfile.id).where(
-        StudentProfile.student_workflow_id == workflow_id, StudentProfile.id != profile.id,
-    )).first()
-    if other:
-        raise AccountConflict("Этот студент уже связан с другим аккаунтом", "STUDENT_EXISTS")
 
 
 def purge_student(user):

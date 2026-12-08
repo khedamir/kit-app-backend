@@ -241,8 +241,7 @@ class GradePointsService:
                 items = list(payload.get("items", []))
             except requests.RequestException:
                 logger.exception(
-                    "[grade_points] Не удалось вызвать JOURNAL_API_BASE_URL=%s "
-                    "(убедитесь, что запущен localdb.py на отдельном порту)",
+                    "[grade_points] Не удалось вызвать JOURNAL_API_BASE_URL=%s ",
                     self.journal_base_url,
                 )
                 return []
