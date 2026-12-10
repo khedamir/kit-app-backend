@@ -1,0 +1,119 @@
+name: Deploy backend
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_only:
+        description: Build and publish the image without deploying
+        type: boolean
+        default: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_DB: kit
+          POSTGRES_USER: kit
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U kit -d kit"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-start-period 30s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf 'IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+          docker build --tag "$image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+
+      - name: Migrate a fresh database and check Flask readiness
+        env:
+          DATABASE_URL: postgresql://kit:ci-only@127.0.0.1:5432/kit
+          JWT_SECRET_KEY: ci-only-do-not-use-in-production
+          SCHEDULER_ENABLED: "false"
+        run: |
+          docker run --rm --network host \
+            -e DATABASE_URL -e JWT_SECRET_KEY -e SCHEDULER_ENABLED \
+            "$IMAGE" flask --app wsgi db upgrade
+          docker run -d --name kit-ci-backend --network host \
+            -e DATABASE_URL -e JWT_SECRET_KEY -e SCHEDULER_ENABLED "$IMAGE"
+          if ! curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            --retry-delay 2 --max-time 5 http://127.0.0.1:8000/api/v1/ready; then
+            docker logs kit-ci-backend
+            exit 1
+          fi
+
+      - name: Publish image
+        id: publish
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          published=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          [[ "$published" == "ghcr.io/${GITHUB_REPOSITORY,,}@"* && "$published" =~ @sha256:[0-9a-f]{64}$ ]]
+          printf 'image=%s\n' "$published" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: build
+    if: github.event_name == 'push' || !inputs.publish_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      packages: read
+    steps:
+      - name: Deploy on the VPS
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          VPS_USER: ${{ vars.VPS_USER || 'kit-deploy' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          : "${VPS_HOST:?Set VPS_HOST in repository Actions variables}"
+          : "${VPS_SSH_KEY:?Set VPS_SSH_KEY in repository Actions secrets}"
+          : "${VPS_KNOWN_HOSTS:?Set VPS_KNOWN_HOSTS in repository Actions secrets}"
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          printf '%s\n' "$GHCR_TOKEN" |
+            ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$ssh_dir/key" \
+              -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+              -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+              -o HostKeyAlias=kit-app-vps -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+              -- "$VPS_HOST" "$IMAGE $GITHUB_RUN_NUMBER $GITHUB_ACTOR"

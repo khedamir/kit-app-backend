@@ -1,0 +1,83 @@
+name: kit-app
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  caddy:
+    <<: *service
+    image: caddy:2-alpine
+    environment:
+      KIT_DOMAIN: ${KIT_DOMAIN:?Set KIT_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  frontend:
+    <<: *service
+    image: ${FRONTEND_IMAGE:-ghcr.io/khedamir/kit-app-frontend:bootstrap}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  backend:
+    <<: *service
+    image: ${BACKEND_IMAGE:-ghcr.io/khedamir/kit-app-backend:bootstrap}
+    env_file:
+      - ./backend.env
+    environment:
+      TRUST_CADDY_PROXY: "true"
+      UPLOAD_FOLDER: /app/uploads
+      TZ: Europe/Moscow
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - uploads:/app/uploads
+    networks:
+      - default
+      - database
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8000/api/v1/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 6
+
+  db:
+    <<: *service
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: kit_app
+      POSTGRES_USER: kit_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "kit_app", "-d", "kit_app"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 18
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  postgres-data:
+  uploads:
+  caddy-data:
+  caddy-config:
